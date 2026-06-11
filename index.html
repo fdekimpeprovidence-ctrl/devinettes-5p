@@ -532,7 +532,57 @@ window.editPts = function(id) {
 // ── Semaines ──
 window.prevWeek = function() { if(curWeek>1){ curWeek--; renderSemaine(); } }
 window.nextWeek = function() { if(curWeek<st.weekCount){ curWeek++; renderSemaine(); } }
-window.addWeek = function() { st.weekCount++; curWeek=st.weekCount; renderSemaine(); scheduleSave(); showToast(`Semaine ${st.weekCount} ajoutée !`); }
+window.addWeek = async function() {
+  const semFinie = curWeek;
+  if(!confirm(`Clôturer la semaine ${semFinie} et démarrer la semaine ${semFinie+1} ?\nLes bonus comportement seront calculés automatiquement.`)) return;
+
+  // Calcule les bonus comportement (paliers de 3)
+  const DOC_COMPORT = doc(db, "ecole", "comportement5p");
+  let bonusLog = [];
+  try {
+    const snap = await getDoc(DOC_COMPORT);
+    if(snap.exists()) {
+      const comport = snap.data();
+      if(!comport.points) comport.points = {};
+      // Trimestre actif (T3 par défaut)
+      const curT = comport.currentTrimestre || "T3";
+
+      st.children.forEach(child => {
+        const pts = getWeekPts(child, semFinie);
+        const bonus = Math.floor(pts / 3);
+        if(bonus > 0) {
+          // Crédite les points comportement
+          comport.points[child.name] = (comport.points[child.name] || 0) + bonus;
+          // Ajoute dans l'historique si l'élève existe
+          if(comport.tr?.[curT]?.[child.name]) {
+            if(!comport.tr[curT][child.name].hist) comport.tr[curT][child.name].hist = [];
+            comport.tr[curT][child.name].hist.push({
+              date: new Date().toLocaleDateString('fr-BE',{day:'2-digit',month:'2-digit',year:'numeric'}),
+              label: `⭐ +${bonus} pt bonus devinettes (sem. ${semFinie} : ${pts} pts → ÷3)`,
+              type: 'pts',
+              delta: bonus
+            });
+          }
+          bonusLog.push(`${child.name} : +${bonus} pt${bonus>1?'s':''} (${pts} pts devinettes)`);
+        }
+      });
+      await setDoc(DOC_COMPORT, comport);
+    }
+  } catch(e) {
+    showToast('⚠ Bonus non envoyés — hors ligne');
+  }
+
+  // Passe à la semaine suivante
+  st.weekCount++; curWeek = st.weekCount;
+  renderSemaine(); scheduleSave();
+
+  // Résumé des bonus
+  if(bonusLog.length > 0) {
+    alert(`✅ Semaine ${semFinie} clôturée !\n\nBonus comportement attribués :\n${bonusLog.join('\n')}`);
+  } else {
+    showToast(`Semaine ${st.weekCount} démarrée !`);
+  }
+}
 
 // ── Bilan ──
 window.generateBilan = async function() {
